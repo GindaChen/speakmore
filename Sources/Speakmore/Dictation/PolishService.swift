@@ -38,13 +38,15 @@ final class PolishService {
             return
         }
 
-        // Build prompt from template
-        var userInput = transcript
+        // Wrap input in XML tags. Small models honor structural delimiters far more
+        // reliably than "do not add commentary" instructions, and the response parser
+        // can extract the polished body even if the model adds preamble.
+        var wrappedInput = "<transcript>\n\(transcript)\n</transcript>"
         if let context = screenContext, !context.isEmpty {
-            userInput = "[Screen Context]\n\(context)\n\n[Transcript]\n\(transcript)"
+            wrappedInput = "<screen_context>\n\(context)\n</screen_context>\n\n" + wrappedInput
             print("[Polish] Including screen context (\(context.count) chars)")
         }
-        let prompt = template.prompt.replacingOccurrences(of: "{{user_message}}", with: userInput)
+        let userMessage = template.prompt.replacingOccurrences(of: "{{user_message}}", with: wrappedInput)
         print("[Polish] Provider: \(provider.displayName) | Model: \(model)")
         print("[Polish] Template: \(template.name)")
 
@@ -65,11 +67,26 @@ final class PolishService {
         }
         request.timeoutInterval = 60
 
-        let body: [String: Any] = [
-            "model": model,
-            "messages": [["role": "user", "content": prompt]],
-            "stream": true,
+        // Build messages with a strict format-contract system prompt and (for Anthropic)
+        // a prefilled assistant turn that locks the model into the <polished> tag.
+        var messages: [[String: Any]] = [
+            ["role": "system", "content": Self.systemPrompt],
+            ["role": "user",   "content": userMessage],
         ]
+        if provider == .anthropic {
+            // Prefill: the assistant's first generated tokens come AFTER this string,
+            // which forces it to continue inside <polished>…</polished>.
+            messages.append(["role": "assistant", "content": "<polished>"])
+        }
+
+        var body: [String: Any] = [
+            "model": model,
+            "messages": messages,
+            "stream": true,
+            "temperature": 0.2,
+        ]
+        // Hint the model to stop after the closing tag — most providers honor this.
+        body["stop"] = ["</polished>"]
 
         guard let bodyData = try? JSONSerialization.data(withJSONObject: body) else {
             completion(.failure(PolishError.serializationError))
@@ -78,12 +95,19 @@ final class PolishService {
         request.httpBody = bodyData
 
         let startTime = Date()
-        let delegate = SSEDelegate(onChunk: onChunk) { result in
+        let prefilled = (provider == .anthropic) ? "<polished>" : ""
+        let delegate = SSEDelegate(prefilled: prefilled, onChunk: { partial in
+            // Emit the *extracted* in-progress text to the UI, not the raw stream
+            // (otherwise the user briefly sees "<polished>" leak through).
+            let visible = Self.extractPolished(from: partial, partial: true)
+            onChunk(visible)
+        }) { result in
             let elapsed = Date().timeIntervalSince(startTime)
             switch result {
-            case .success(let polished):
+            case .success(let raw):
+                let polished = Self.extractPolished(from: raw, partial: false)
                 print("[Polish] Result (\(String(format: "%.1f", elapsed))s): \(polished.prefix(200))...")
-                logQuery(template: template, prompt: prompt, result: polished, elapsed: elapsed, logPath: logPath)
+                logQuery(template: template, prompt: userMessage, result: polished, elapsed: elapsed, logPath: logPath)
                 DispatchQueue.main.async { completion(.success(polished)) }
             case .failure(let err):
                 print("[Polish] Error: \(err.localizedDescription)")
@@ -94,6 +118,65 @@ final class PolishService {
         let task = session.dataTask(with: request)
         delegate.task = task
         task.resume()
+    }
+
+    // MARK: - Prompt engineering
+
+    /// Format-contract system prompt. Small models follow XML delimiters far more
+    /// reliably than English "only output X" rules — pairing both makes the polish
+    /// output deterministic enough to paste straight into the user's terminal.
+    static let systemPrompt: String = """
+    You are a transcript-polishing assistant.
+
+    Input contract:
+    - The user message contains a raw audio transcript wrapped in <transcript>…</transcript>.
+    - It may also contain <screen_context>…</screen_context> with text from the user's screen for disambiguation only — do NOT polish, quote, or include that context in your output.
+
+    Output contract — these rules are absolute:
+    1. Reply with EXACTLY one block: <polished>…</polished>.
+    2. No text before <polished>. No text after </polished>. No markdown fences. No quotes around the result. No preamble like "Here is" or "Sure".
+    3. Inside <polished>: fix grammar, spelling, punctuation, and capitalization. Remove disfluencies (um, uh, er, like, you know, I mean) only when they are filler.
+    4. Preserve the speaker's language, meaning, tone, named entities, code, URLs, numbers, and quoted text exactly. Do not translate, summarize, paraphrase, censor, or add information.
+    5. If the input is already clean, repeat it verbatim inside the tags.
+    6. If the input transcript is empty or only whitespace, output empty tags: <polished></polished>.
+    """
+
+    /// Pulls the polished body out of `<polished>…</polished>`. Falls back to the raw
+    /// (lightly cleaned) text when the model ignored the contract — better to paste
+    /// something usable than an empty string. When `partial: true`, accepts unclosed
+    /// tags so the streaming UI can show progress.
+    static func extractPolished(from raw: String, partial: Bool) -> String {
+        let trimmed = raw.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !trimmed.isEmpty else { return "" }
+
+        if let openRange = trimmed.range(of: "<polished>") {
+            let bodyStart = openRange.upperBound
+            if let closeRange = trimmed.range(of: "</polished>", range: bodyStart..<trimmed.endIndex) {
+                return String(trimmed[bodyStart..<closeRange.lowerBound])
+                    .trimmingCharacters(in: .whitespacesAndNewlines)
+            }
+            if partial {
+                return String(trimmed[bodyStart...])
+                    .trimmingCharacters(in: .whitespacesAndNewlines)
+            }
+        }
+
+        // No tags — model ignored the contract. Strip common preambles + surrounding quotes.
+        var cleaned = trimmed
+        for prefix in ["Here is the polished text:", "Here's the polished text:",
+                       "Here is the corrected text:", "Here's the corrected text:",
+                       "Polished:", "Corrected:", "Output:"] {
+            if cleaned.lowercased().hasPrefix(prefix.lowercased()) {
+                cleaned = String(cleaned.dropFirst(prefix.count))
+                    .trimmingCharacters(in: .whitespacesAndNewlines)
+                break
+            }
+        }
+        if (cleaned.hasPrefix("\"") && cleaned.hasSuffix("\"")) ||
+           (cleaned.hasPrefix("\u{201C}") && cleaned.hasSuffix("\u{201D}")) {
+            cleaned = String(cleaned.dropFirst().dropLast())
+        }
+        return cleaned
     }
 
     /// Save LLM query details to log file for debugging
@@ -159,9 +242,14 @@ private final class SSEDelegate: NSObject, URLSessionDataDelegate {
     private var statusCode: Int = 0
     private var errorBody = Data()
 
-    init(onChunk: @escaping (String) -> Void, onFinish: @escaping (Result<String, Error>) -> Void) {
+    init(prefilled: String = "",
+         onChunk: @escaping (String) -> Void,
+         onFinish: @escaping (Result<String, Error>) -> Void) {
         self.onChunk = onChunk
         self.onFinish = onFinish
+        // For Anthropic prefill, the assistant's stream picks up *after* "<polished>".
+        // Seed the buffer so extractPolished sees the full envelope.
+        self.assembled = prefilled
     }
 
     func urlSession(_ session: URLSession,
