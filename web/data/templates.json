@@ -1,0 +1,8 @@
+[
+  {
+    "id": "default-polish",
+    "name": "Polish (grammar)",
+    "prompt": "Fix grammar, spelling, and punctuation. Remove filler words (um, uh, like, you know). Keep the same language, meaning, and tone. Do NOT add commentary, notes, headings, or explanations. Reply with ONLY the corrected text.\n\n{{user_message}}",
+    "createdAt": "2026-03-07T06:49:44.466Z"
+  }
+]

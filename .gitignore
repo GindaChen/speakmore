@@ -1,0 +1,28 @@
+# macOS build
+.build/
+.swiftpm/
+
+# Xcode
+*.xcodeproj/
+*.xcworkspace/
+xcuserdata/
+DerivedData/
+
+# Environment & secrets
+.env
+
+# Recordings & user data (large binary files)
+data/recordings/
+data/recordings.backup/
+
+# Web app user data
+web/data/history/
+
+# OS junk
+.DS_Store
+Thumbs.db
+
+# Temporary
+*.raw
+WALKTHROUGH.html
+data/wishlist.json

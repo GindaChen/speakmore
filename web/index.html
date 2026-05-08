@@ -1,0 +1,130 @@
+<!DOCTYPE html>
+<html lang="en">
+
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>Voice Dictation</title>
+    <link rel="stylesheet" href="style.css">
+</head>
+
+<body>
+    <div class="header">
+        <h1>🎤 Retrograde Celestial</h1>
+        <p>Real-time voice dictation powered by ElevenLabs Scribe v2</p>
+    </div>
+
+    <div class="grid">
+        <!-- ─── LEFT COLUMN ─── -->
+        <div class="col-left">
+            <div class="config-bar">
+                <input type="password" id="apiKey" placeholder="ElevenLabs API Key (sk_...)" />
+                <select id="language">
+                    <option value="">Auto-detect</option>
+                    <option value="en">English</option>
+                    <option value="zh">Chinese</option>
+                    <option value="es">Spanish</option>
+                    <option value="fr">French</option>
+                    <option value="de">German</option>
+                    <option value="ja">Japanese</option>
+                    <option value="ko">Korean</option>
+                    <option value="pt">Portuguese</option>
+                    <option value="ru">Russian</option>
+                    <option value="ar">Arabic</option>
+                    <option value="hi">Hindi</option>
+                </select>
+            </div>
+
+            <div style="display:flex; align-items:center; justify-content:space-between;">
+                <div class="controls">
+                    <button class="btn-start" id="btnStart" onclick="startRecording()">🎙️ Start</button>
+                    <button class="btn-stop" id="btnStop" onclick="stopRecording()" disabled>⏹ Stop</button>
+                    <button class="btn-copy btn-sm" id="btnCopy" onclick="copyTranscript()" disabled>📋</button>
+                    <button class="btn-polish" id="btnPolish" onclick="polishTranscript()" disabled>✨ Polish</button>
+                </div>
+                <div class="status-bar">
+                    <div class="status-dot" id="statusDot"></div>
+                    <span id="statusText">Ready</span>
+                </div>
+            </div>
+
+            <div class="panel">
+                <canvas id="waveform"></canvas>
+            </div>
+
+            <div class="panel">
+                <div class="panel-header">
+                    <span>📝 Transcript</span>
+                    <span class="word-count" id="wordCount">0 words</span>
+                </div>
+                <div class="panel-body transcript-body" id="transcriptBody">
+                    <span class="placeholder">Press "Start" and speak...</span>
+                </div>
+            </div>
+        </div>
+
+        <!-- ─── RIGHT COLUMN ─── -->
+        <div class="col-right">
+            <!-- Prompt Templates — in the grid, at the top -->
+            <div class="panel">
+                <div class="panel-header clickable" onclick="togglePanel('templateBody')">
+                    <span>📝 Prompt Templates</span>
+                    <span id="templateBodyToggle">▲</span>
+                </div>
+                <div class="panel-body" id="templateBody">
+                    <div class="template-controls">
+                        <select id="templateSelect" onchange="onTemplateSelect()"></select>
+                        <input class="template-name-input" id="templateName" placeholder="Template name..." />
+                        <button class="btn-teal btn-sm" onclick="saveTemplate()">💾 Save</button>
+                        <button class="btn-dim btn-sm" onclick="newTemplate()">＋ New</button>
+                        <button class="btn-danger btn-sm" onclick="deleteTemplate()">🗑️</button>
+                    </div>
+                    <textarea class="prompt-textarea" id="promptTextarea" spellcheck="false"></textarea>
+                    <div class="template-footer">
+                        <span class="hint">Use <code style="color:var(--orange)">{{user_message}}</code> where the
+                            transcript goes</span>
+                    </div>
+                </div>
+            </div>
+
+            <!-- Polished output -->
+            <div class="panel polished-panel" id="polishedPanel">
+                <div class="panel-header">
+                    <span>✨ Polished <small style="opacity:0.5;font-weight:400">via ChatJimmy</small></span>
+                    <div style="display:flex; gap:6px; align-items:center;">
+                        <span class="word-count" id="polishedWordCount"></span>
+                        <button class="btn-copy btn-sm" id="btnCopyPolished" onclick="copyPolished()">📋</button>
+                    </div>
+                </div>
+                <div class="panel-body polished-body" id="polishedBody">
+                    <span class="placeholder">Click ✨ Polish after recording...</span>
+                </div>
+            </div>
+
+            <!-- History -->
+            <div class="panel">
+                <div class="panel-header">
+                    <span>📜 History</span>
+                    <button class="btn-danger btn-sm" onclick="clearAllHistory()" title="Clear all">🗑️</button>
+                </div>
+                <div class="history-list" id="historyList">
+                    <div class="history-empty">No recordings yet</div>
+                </div>
+                <div class="history-detail" id="historyDetail"></div>
+            </div>
+        </div>
+
+        <!-- ─── FULL WIDTH BOTTOM ─── -->
+        <div class="panel full-width">
+            <div class="panel-header clickable" onclick="togglePanel('logBody')">
+                <span>🔧 Debug Log</span>
+                <span id="logBodyToggle">▼</span>
+            </div>
+            <div class="panel-body log-body collapsed" id="logBody"></div>
+        </div>
+    </div>
+
+    <script src="app.js"></script>
+</body>
+
+</html>
