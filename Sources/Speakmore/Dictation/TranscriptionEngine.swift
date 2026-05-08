@@ -180,6 +180,13 @@ final class TranscriptionEngine {
         guard state == .recording || state == .connecting else { return }
         state = .stopping
 
+        // Lock in the current visible partial ("…" text) BEFORE we tear down the
+        // STT connection — otherwise a slow server-side commit can drop the tail of
+        // the user's utterance and we paste only the earlier committed segments.
+        // pendingManualCommittedText is honored by onCommittedTranscript so a late
+        // duplicate event won't re-append the same text.
+        commitPendingTranscript()
+
         audioManager.stopCapture()
         audioLevel = 0
         sttService.sendCommit()

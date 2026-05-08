@@ -223,7 +223,7 @@ final class SecretaryService {
                     )
                 case "chatjimmy":
                     Self.callPlanningChatJimmy(
-                        endpoint: PolishService.endpoint,
+                        endpoint: PolishService.baseURL,
                         model: PolishService.model,
                         userMessage: prompt,
                         systemPrompt: systemPrompt,

@@ -49,8 +49,19 @@ struct SettingsView: View {
     @AppStorage("planningModel") private var planningModel: String = "meta-llama/Meta-Llama-3.1-70B-Instruct"
     @AppStorage("planningTimeout") private var planningTimeout: Double = 120
     @State private var planningKeySaved = false
-    @AppStorage("polishEndpoint") private var polishEndpoint: String = "https://chatjimmy.ai/api/chat"
-    @AppStorage("polishModel") private var polishModel: String = "llama3.1-8B"
+    // Polish — OpenAI-compatible provider config.
+    // `polishProvider` selects the preset (openai/anthropic/deepinfra/custom);
+    // `polishBaseURL` and `polishModel` are user-overridable. `polishApiKey` is
+    // stored per-provider so switching presets doesn't blow away your other keys.
+    @AppStorage("polishProvider") private var polishProviderRaw: String = PolishProvider.openai.rawValue
+    @AppStorage("polishBaseURL") private var polishBaseURL: String = PolishProvider.openai.defaultBaseURL
+    @AppStorage("polishModel") private var polishModel: String = PolishCatalog.defaultModel(for: .openai)
+    @AppStorage("polishApiKey_openai") private var polishApiKeyOpenAI: String = ""
+    @AppStorage("polishApiKey_anthropic") private var polishApiKeyAnthropic: String = ""
+    @AppStorage("polishApiKey_deepinfra") private var polishApiKeyDeepInfra: String = ""
+    @AppStorage("polishApiKey_custom") private var polishApiKeyCustom: String = ""
+    // Legacy key — preserved so old installs migrate cleanly to the Custom provider.
+    @AppStorage("polishEndpoint") private var polishEndpoint: String = ""
     @AppStorage("contextAwarenessEnabled") private var contextAwarenessEnabled: Bool = false
     @AppStorage("tapDurationMs") private var tapDurationMs: Double = 200
     @AppStorage("followMouseScreen") private var followMouseScreen: Bool = false
@@ -187,9 +198,12 @@ struct SettingsView: View {
             .frame(maxWidth: .infinity)
         }
         .onAppear {
+            migrateLegacyPolishConfig()
             PolishService.isEnabled = polishEnabled
-            PolishService.endpoint = polishEndpoint
+            PolishService.provider = polishProvider
+            PolishService.baseURL = polishBaseURL
             PolishService.model = polishModel
+            PolishService.apiKey = currentPolishApiKey
             PolishService.contextAwarenessEnabled = contextAwarenessEnabled
             AppDelegate.vadSilenceThreshold = vadSilenceThreshold
             AppDelegate.vadThreshold = vadThreshold
@@ -374,10 +388,10 @@ struct SettingsView: View {
                         .foregroundColor(.secondary)
 
                     HStack(spacing: 4) {
-                        Text("Endpoint:")
+                        Text("Base URL:")
                             .font(.system(size: 10, weight: .medium))
                             .foregroundColor(.secondary)
-                        Text(polishEndpoint)
+                        Text(polishBaseURL)
                             .font(.system(size: 10, design: .monospaced))
                             .foregroundColor(.primary)
                     }
@@ -871,27 +885,7 @@ struct SettingsView: View {
 
             // Always visible, grayed out when disabled
             Group {
-                VStack(alignment: .leading, spacing: 4) {
-                    Text("Endpoint")
-                        .font(.system(size: 11, weight: .medium))
-                    TextField("http://localhost:3456/api/chat", text: $polishEndpoint)
-                        .textFieldStyle(.roundedBorder)
-                        .font(.system(size: 11, design: .monospaced))
-                        .onChange(of: polishEndpoint) { _, newValue in
-                            PolishService.endpoint = newValue
-                        }
-                }
-
-                VStack(alignment: .leading, spacing: 4) {
-                    Text("Model")
-                        .font(.system(size: 11, weight: .medium))
-                    TextField("llama3.1-8B", text: $polishModel)
-                        .textFieldStyle(.roundedBorder)
-                        .font(.system(size: 11, design: .monospaced))
-                        .onChange(of: polishModel) { _, newValue in
-                            PolishService.model = newValue
-                        }
-                }
+                providerPickerSection()
 
                 Divider()
 
@@ -966,6 +960,143 @@ struct SettingsView: View {
             }
             .disabled(!polishEnabled)
             .opacity(polishEnabled ? 1.0 : 0.4)
+        }
+    }
+
+    // MARK: - Polish · provider helpers
+
+    private var polishProvider: PolishProvider {
+        PolishProvider(rawValue: polishProviderRaw) ?? .openai
+    }
+
+    /// Returns the API key field bound to the currently-selected provider.
+    private var currentPolishApiKey: String {
+        switch polishProvider {
+        case .openai:    return polishApiKeyOpenAI
+        case .anthropic: return polishApiKeyAnthropic
+        case .deepinfra: return polishApiKeyDeepInfra
+        case .custom:    return polishApiKeyCustom
+        }
+    }
+
+    private func setPolishApiKey(_ value: String) {
+        switch polishProvider {
+        case .openai:    polishApiKeyOpenAI = value
+        case .anthropic: polishApiKeyAnthropic = value
+        case .deepinfra: polishApiKeyDeepInfra = value
+        case .custom:    polishApiKeyCustom = value
+        }
+        PolishService.apiKey = value
+    }
+
+    /// One-time migration: if the user had the old `polishEndpoint` pointing somewhere
+    /// non-standard, drop them onto the Custom provider so we don't silently send their
+    /// transcripts to a different host than they configured.
+    private func migrateLegacyPolishConfig() {
+        guard !polishEndpoint.isEmpty else { return }
+        if polishProviderRaw == PolishProvider.openai.rawValue,
+           polishBaseURL == PolishProvider.openai.defaultBaseURL {
+            polishProviderRaw = PolishProvider.custom.rawValue
+            polishBaseURL = polishEndpoint
+        }
+        polishEndpoint = ""
+    }
+
+    @ViewBuilder
+    private func providerPickerSection() -> some View {
+        VStack(alignment: .leading, spacing: 10) {
+            // Provider picker
+            VStack(alignment: .leading, spacing: 4) {
+                Text("Provider")
+                    .font(.system(size: 11, weight: .medium))
+                Picker("", selection: $polishProviderRaw) {
+                    ForEach(PolishProvider.allCases) { p in
+                        Text(p.displayName).tag(p.rawValue)
+                    }
+                }
+                .pickerStyle(.segmented)
+                .labelsHidden()
+                .onChange(of: polishProviderRaw) { _, newRaw in
+                    let new = PolishProvider(rawValue: newRaw) ?? .openai
+                    polishBaseURL = new.defaultBaseURL
+                    polishModel = PolishCatalog.defaultModel(for: new)
+                    PolishService.provider = new
+                    PolishService.baseURL = polishBaseURL
+                    PolishService.model = polishModel
+                    PolishService.apiKey = currentPolishApiKey
+                }
+            }
+
+            // Model picker (or text field for Custom)
+            VStack(alignment: .leading, spacing: 4) {
+                Text("Model")
+                    .font(.system(size: 11, weight: .medium))
+                if polishProvider == .custom {
+                    TextField("model-id", text: $polishModel)
+                        .textFieldStyle(.roundedBorder)
+                        .font(.system(size: 11, design: .monospaced))
+                        .onChange(of: polishModel) { _, v in PolishService.model = v }
+                } else {
+                    Picker("", selection: $polishModel) {
+                        ForEach(PolishCatalog.models(for: polishProvider)) { opt in
+                            Text(opt.label).tag(opt.id)
+                        }
+                    }
+                    .pickerStyle(.menu)
+                    .labelsHidden()
+                    .onChange(of: polishModel) { _, v in PolishService.model = v }
+                    if let blurb = PolishCatalog.models(for: polishProvider)
+                        .first(where: { $0.id == polishModel })?.blurb {
+                        Text(blurb)
+                            .font(.system(size: 10))
+                            .foregroundColor(.secondary)
+                    }
+                }
+            }
+
+            // Base URL — shown for all providers so power users can swap regions/proxies.
+            VStack(alignment: .leading, spacing: 4) {
+                HStack {
+                    Text("Base URL")
+                        .font(.system(size: 11, weight: .medium))
+                    Spacer()
+                    if polishBaseURL != polishProvider.defaultBaseURL && polishProvider != .custom {
+                        Button("Reset") {
+                            polishBaseURL = polishProvider.defaultBaseURL
+                            PolishService.baseURL = polishBaseURL
+                        }
+                        .buttonStyle(.borderless)
+                        .controlSize(.small)
+                        .font(.system(size: 10))
+                    }
+                }
+                TextField(polishProvider.defaultBaseURL, text: $polishBaseURL)
+                    .textFieldStyle(.roundedBorder)
+                    .font(.system(size: 11, design: .monospaced))
+                    .onChange(of: polishBaseURL) { _, v in PolishService.baseURL = v }
+                Text("POSTs to " + polishBaseURL.trimmingCharacters(in: CharacterSet(charactersIn: "/")) + "/chat/completions")
+                    .font(.system(size: 10))
+                    .foregroundColor(.secondary)
+            }
+
+            // API key — per-provider so switching presets doesn't lose other keys.
+            VStack(alignment: .leading, spacing: 4) {
+                HStack {
+                    Text("API Key")
+                        .font(.system(size: 11, weight: .medium))
+                    Spacer()
+                    if !polishProvider.apiKeyURL.isEmpty {
+                        Link("Get key ↗", destination: URL(string: polishProvider.apiKeyURL)!)
+                            .font(.system(size: 10))
+                    }
+                }
+                SecureField("sk-…", text: Binding(
+                    get: { currentPolishApiKey },
+                    set: { setPolishApiKey($0) }
+                ))
+                .textFieldStyle(.roundedBorder)
+                .font(.system(size: 11, design: .monospaced))
+            }
         }
     }
 

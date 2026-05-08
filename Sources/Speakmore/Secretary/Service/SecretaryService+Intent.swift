@@ -149,7 +149,7 @@ extension SecretaryService {
         screenContext: String? = nil,
         completion: @escaping (_ decision: SecretaryIntentDecision) -> Void
     ) {
-        let endpoint = PolishService.endpoint
+        let endpoint = PolishService.baseURL
         let model = PolishService.model
         print("[Secretary:Intent] → POST \(endpoint) (model: \(model))")
         guard let url = URL(string: endpoint) else {
